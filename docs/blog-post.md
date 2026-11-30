@@ -24,13 +24,7 @@ Antigravity CLI supports local lifecycle hooks configured in `hooks.json`. Whene
 
 Because `agy` runs hooks synchronously, `mlflow-agy stop-hook` does not upload traces inline. Instead, it immediately spawns a detached background worker and returns `{"decision": "allow"}` in a few milliseconds so your terminal never stalls:
 
-```text
-+-------------------+     Stop hook      +---------------------+     transcript.jsonl     +--------------------+
-|  Antigravity CLI  | -----------------> |  mlflow-agy         | -----------------------> | Databricks MLflow  |
-|      (`agy`)      |  stdin JSON +      |  (detached worker)  |  incremental checkpoint  |  or MLflow 3.x UI  |
-|                   |  instant allow     |  parses new turn    |  + AGENT/LLM/TOOL spans  |  (Sessions & Tags) |
-+-------------------+                    +---------------------+                          +--------------------+
-```
+![Non-blocking Antigravity CLI tracing architecture: agy Stop hook to detached mlflow-agy worker to Databricks MLflow](https://raw.githubusercontent.com/bcheng004/mlflow-agy-cli-tracing/main/docs/images/agy-architecture.png)
 
 Behind the scenes, the background worker:
 

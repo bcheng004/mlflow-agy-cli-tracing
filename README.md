@@ -1,57 +1,145 @@
-# mlflow-agy-cli-tracing
+# Tracing Antigravity (`agy`) CLI
 
-Automatic **MLflow Tracing** integration for the **Antigravity (`agy`) CLI**, built on the same architecture and trace schema as MLflow's official [`@mlflow/codex`](https://mlflow.org/docs/latest/genai/tracing/integrations/listing/codex/) integration, with first-class **Databricks MLflow** support.
+![Antigravity CLI Tracing via the Stop hook](docs/images/agy-tracing.png)
 
-## What It Captures
+**MLflow Tracing for Antigravity (`agy`) CLI** provides automatic, non-blocking tracing for [Antigravity CLI](https://antigravity.google) on **Databricks MLflow** (and open-source MLflow 3.x), modeled directly on MLflow's official [Codex CLI integration](https://mlflow.org/docs/latest/genai/tracing/integrations/listing/codex/).
 
-After every `agy` CLI conversation turn, a `Stop` lifecycle hook parses the turn from `transcript.jsonl` and logs a structured MLflow trace:
+After setup, MLflow automatically captures structured traces of your `agy` conversations, including:
 
-- **Root `AGENT` span (`agy_conversation`)**:
-  - Raw string user prompt (`inputs`) and final assistant response (`outputs`) for clean MLflow Session View rendering
-  - OpenTelemetry `service.name = "agy"` and `model` attributes
-  - Turn latency spanning the real transcript timestamps (not just hook runtime)
-- **Child `LLM` spans (`llm_call`)**:
-  - OpenAI chat-format `messages` input and `choices` output (with `reasoning_content` for model thinking)
-  - Per-call token usage (`mlflow.chat.tokenUsage` including `input_tokens`, `cache_read_input_tokens`, `output_tokens`, `total_tokens`)
-  - Model & provider metadata (`mlflow.llm.model`, `mlflow.llm.modelProvider`)
-- **Child `TOOL` spans (`tool_<name>`)**:
-  - Decoded tool arguments, cleaned tool outputs, exact `Created At` → `Completed At` durations
-  - Automatic `ERROR` span status on tool errors or non-zero `run_command` exit codes
-- **Session, User & Git Provenance Metadata**:
-  - `mlflow.trace.session` (`conversationId`) groups multi-turn conversations into MLflow Sessions
-  - `mlflow.trace.user` and `mlflow.trace.working_directory`
-  - `mlflow.source.git.repoURL`, `mlflow.source.git.commit`, and `mlflow.source.git.branch`
-- **Non-blocking & Idempotent**:
-  - The `Stop` hook dispatches a detached background worker and returns `{"decision": "allow"}` immediately so `agy` is never slowed down.
-  - Per-conversation `step_index` checkpointing with file locking ensures turns are never duplicated.
+- User prompts and assistant responses
+- Tool usage (shell commands, file reads/edits, subagents, MCP calls, and exit-code error states)
+- Token usage per LLM call (input, cache-read, output, and total tokens)
+- Model reasoning/thinking traces (`reasoning_content`)
+- Session and user metadata (`mlflow.trace.session`, `mlflow.trace.user`)
+- Git repository provenance (`mlflow.source.git.*`)
 
-## Installation
+Traces are created automatically after each conversation turn — no need to wait for the session to end.
+
+## Setup
+
+### Requirements
+
+- A **Databricks workspace** with a configured [Databricks CLI profile](https://docs.databricks.com/aws/en/dev-tools/cli/authentication) (or an MLflow 3.x tracking server)
+- **Antigravity (`agy`) CLI** installed
+- **Python 3.10+** and [`uv`](https://docs.astral.sh/uv/)
+
+### Step 1: Install the Tracing Package
+
+Clone the repository and install dependencies with `uv`:
 
 ```bash
+git clone git@github.com:bcheng004/mlflow-agy-cli-tracing.git
+cd mlflow-agy-cli-tracing
 uv sync --python 3.13
 ```
 
-## Quick Start (Databricks MLflow)
+### Step 2: Run the Setup Command
 
-1. Authenticate your Databricks CLI profile (e.g., `fevm-workshop-guy`):
-
-```bash
-databricks auth login --profile fevm-workshop-guy
-```
-
-2. Enable tracing in your workspace (writes `.agents/hooks.json` and `.agents/mlflow-tracing.json`):
+Run `mlflow-agy setup` to configure your Databricks MLflow experiment and register the `agy` `Stop` hook:
 
 ```bash
-.venv/bin/mlflow-agy setup --databricks-profile fevm-workshop-guy
+# Workspace-level install (writes ./.agents/hooks.json and ./.agents/mlflow-tracing.json)
+.venv/bin/mlflow-agy setup --databricks-profile <your-profile>
+
+# Or install globally for all agy CLI sessions (~/.gemini/config/)
+.venv/bin/mlflow-agy setup --databricks-profile <your-profile> --global
 ```
 
-   To enable tracing **globally** for all `agy` CLI sessions (`~/.gemini/config/hooks.json`):
+Example output:
+
+```text
+$ .venv/bin/mlflow-agy setup --databricks-profile fevm-workshop-guy
+
+Connecting to MLflow (databricks://fevm-workshop-guy)...
+MLflow agy CLI tracing enabled!
+  Scope:         workspace (/path/to/project/.agents)
+  Tracking URI:  databricks://fevm-workshop-guy
+  Experiment:    /Users/you@company.com/agy-cli-tracing
+  Experiment ID: 2392900206975822
+  Config file:   /path/to/project/.agents/mlflow-tracing.json
+  Hooks file:    /path/to/project/.agents/hooks.json
+  Execution:     background worker (non-blocking)
+  Logs:          ~/.cache/mlflow-agy-cli-tracing/mlflow-agy.log
+```
+
+> [!NOTE]
+> Setup merges the `mlflow-agy-tracing` hook into `hooks.json` without overwriting any other hooks you already have configured.
+
+To target a local MLflow tracking server instead of Databricks:
 
 ```bash
-.venv/bin/mlflow-agy setup --databricks-profile fevm-workshop-guy --global
+.venv/bin/mlflow-agy setup --tracking-uri http://localhost:5000 --experiment-name agy-cli-tracing
 ```
 
-   To also store traces in **Databricks Unity Catalog** tables:
+### Step 3: Use Antigravity CLI Normally
+
+Start a new `agy` session in your workspace (or anywhere if installed with `--global`):
+
+```bash
+agy "help me refactor this function"
+```
+
+Traces appear in your Databricks MLflow experiment after each turn completes, grouped by conversation under **Sessions**.
+
+> [!NOTE]
+> `MLFLOW_TRACKING_URI`, `MLFLOW_EXPERIMENT_ID`, `MLFLOW_EXPERIMENT_NAME`, and `MLFLOW_TRACE_LOCATION` environment variables (if set in the shell that launches `agy`) override the values written to `mlflow-tracing.json`. This is convenient for one-off overrides or switching between Databricks profiles and local MLflow servers.
+
+## How It Works
+
+1. The `Stop` lifecycle hook in `hooks.json` fires automatically after each `agy` conversation turn.
+2. `mlflow-agy stop-hook` receives the turn payload (`conversationId`, `transcriptPath`, `cwd`, `terminationReason`) on `stdin`, spawns a detached background worker, and immediately returns `{"decision": "allow"}` so `agy` is never blocked.
+3. The background worker parses only untraced steps from `transcript.jsonl` using a file-locked per-conversation checkpoint (preventing duplicate traces across multi-turn sessions).
+4. An MLflow trace is created with an `AGENT` root span (`agy_conversation`) and `LLM` (`llm_call`) / `TOOL` (`tool_<name>`) child spans.
+
+## Configuration Examples
+
+The `setup` command writes two configuration files (in `./.agents/` for workspace installs or `~/.gemini/config/` for global installs):
+
+- `hooks.json` — registers the `Stop` hook so `agy` invokes `mlflow-agy stop-hook` after every turn.
+- `mlflow-tracing.json` — persists your MLflow config so the hook runs without requiring shell exports.
+
+If you prefer to edit these manually, the equivalent entries are:
+
+**`hooks.json`**
+
+```json
+{
+  "mlflow-agy-tracing": {
+    "enabled": true,
+    "Stop": [
+      {
+        "type": "command",
+        "command": "\"/path/to/mlflow-agy-cli-tracing/.venv/bin/mlflow-agy\" stop-hook",
+        "timeout": 15
+      }
+    ]
+  }
+}
+```
+
+**`mlflow-tracing.json`**
+
+```json
+{
+  "enabled": true,
+  "trackingUri": "databricks://fevm-workshop-guy",
+  "databricksProfile": "fevm-workshop-guy",
+  "experimentId": "2392900206975822",
+  "experimentName": "/Users/you@company.com/agy-cli-tracing"
+}
+```
+
+When `agy` runs inside a Git repository, `mlflow-agy` automatically records the repository URL, commit, and branch using the standard `mlflow.source.git.*` trace metadata fields. The root span identifies the agent with the OpenTelemetry `service.name` attribute set to `agy`.
+
+Per-run overrides via environment variables (take precedence over `mlflow-tracing.json`):
+
+```bash
+MLFLOW_TRACKING_URI=databricks://fevm-workshop-guy MLFLOW_EXPERIMENT_ID=2392900206975822 agy "..."
+```
+
+### Unity Catalog Trace Storage (Databricks)
+
+To store traces directly in Databricks Unity Catalog Delta tables, pass `--trace-location` during setup (or set `MLFLOW_TRACE_LOCATION`):
 
 ```bash
 .venv/bin/mlflow-agy setup \
@@ -59,28 +147,61 @@ databricks auth login --profile fevm-workshop-guy
   --trace-location catalog.schema.table_prefix
 ```
 
-3. Use `agy` normally — each completed turn automatically creates a trace in your Databricks MLflow experiment!
+## Backfilling Existing Conversations
 
-## CLI Commands
+You can also export past `agy` CLI transcripts from `~/.gemini/antigravity-cli/brain/` to MLflow:
 
-| Command | Description |
-| :--- | :--- |
-| `mlflow-agy setup` | Configure MLflow tracking & install the `agy` `Stop` hook (workspace `.agents/` by default, or `--global`) |
-| `mlflow-agy status` | Show workspace/global hook installation and effective resolved config |
-| `mlflow-agy disable` | Remove the `mlflow-agy-tracing` hook and disable tracing (`--global` for global scope) |
-| `mlflow-agy backfill` | Export existing `agy` transcripts (`--conversation-id <uuid>`, `--transcript <path>`, or `--all --limit 5`) |
-| `mlflow-agy logs` | Tail `~/.cache/mlflow-agy-cli-tracing/mlflow-agy.log` |
+```bash
+# Export a specific conversation by UUID
+.venv/bin/mlflow-agy backfill --conversation-id <conversation-uuid>
 
-### Environment Variable Overrides
+# Export the 5 most recent conversations
+.venv/bin/mlflow-agy backfill --all --limit 5
 
-Matching `@mlflow/codex`, shell environment variables take highest precedence over `.agents/mlflow-tracing.json` and `~/.gemini/config/mlflow-tracing.json`:
+# Preview turns without logging to MLflow
+.venv/bin/mlflow-agy backfill --all --limit 5 --dry-run
+```
 
-- `MLFLOW_TRACKING_URI` (e.g. `databricks://fevm-workshop-guy` or `http://localhost:5000`)
-- `MLFLOW_EXPERIMENT_ID` / `MLFLOW_EXPERIMENT_NAME`
-- `MLFLOW_TRACE_LOCATION` (`catalog.schema.table_prefix`)
-- `MLFLOW_AGY_TRACING_ENABLED` (`false` to temporarily disable)
+## Token Usage and Cost
 
-## Development & Tests
+MLflow automatically tracks per-call token usage (`mlflow.chat.tokenUsage`) for every `llm_call` span in `agy` conversations — including `input_tokens`, `cache_read_input_tokens`, `output_tokens`, and `total_tokens` — and aggregates them at the trace level. See the [MLflow Token Usage and Cost Tracking](https://mlflow.org/docs/latest/genai/tracing/token-usage-cost/) documentation for details.
+
+## Troubleshooting
+
+### Common Issues
+
+**Tracing not working:**
+
+- Run `.venv/bin/mlflow-agy status` to confirm the workspace or global hook is enabled and points to the expected `trackingUri` and `experimentId`.
+- Restart `agy` after running `mlflow-agy setup` — hooks are loaded when a session starts.
+- Check the background worker log for auth or network errors:
+  ```bash
+  .venv/bin/mlflow-agy logs
+  ```
+- Verify your Databricks CLI profile is authenticated:
+  ```bash
+  databricks current-user me --profile <your-profile>
+  ```
+
+**Missing traces:**
+
+- Traces are created per conversation turn (on `Stop`), not only at session exit.
+- Because export runs in a detached background worker, allow a few seconds after a turn finishes for the trace to appear in Databricks MLflow.
+- To debug synchronously inside the hook, pass `--sync` to `mlflow-agy setup`.
+
+## Disable Tracing
+
+```bash
+# Disable workspace hook (./.agents/)
+.venv/bin/mlflow-agy disable
+
+# Or disable global hook (~/.gemini/config/)
+.venv/bin/mlflow-agy disable --global
+```
+
+Existing traces in MLflow are preserved.
+
+## Development
 
 ```bash
 .venv/bin/pytest -v

@@ -1,0 +1,29 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "mlflow-agy-cli-tracing"
+version = "0.1.0"
+description = "MLflow Tracing integration for Antigravity (agy) CLI with Databricks MLflow support"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "click>=8.1.0",
+    "databricks-sdk>=0.40.0",
+    "mlflow>=3.0.0",
+]
+
+[project.scripts]
+mlflow-agy = "mlflow_agy.cli:cli"
+
+[dependency-groups]
+dev = [
+    "pytest>=8.0.0",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/mlflow_agy"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

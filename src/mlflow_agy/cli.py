@@ -26,16 +26,15 @@ from mlflow_agy.tracer import configure_mlflow, export_transcript
 
 
 def _resolve_hook_command(sync: bool = False) -> str:
-    """Build a shell command that runs ``mlflow-agy stop-hook`` using this environment."""
+    """Build a shell command that runs ``mlflow-agy stop-hook`` reliably."""
+    which_bin = shutil.which("mlflow-agy")
     venv_bin = Path(sys.executable).parent / "mlflow-agy"
-    if venv_bin.exists():
+    if which_bin:
+        base_cmd = f'"{which_bin}" stop-hook'
+    elif venv_bin.exists():
         base_cmd = f'"{venv_bin}" stop-hook'
     else:
-        which_bin = shutil.which("mlflow-agy")
-        if which_bin:
-            base_cmd = f'"{which_bin}" stop-hook'
-        else:
-            base_cmd = f'"{sys.executable}" -m mlflow_agy.cli stop-hook'
+        base_cmd = f'"{sys.executable}" -m mlflow_agy.cli stop-hook'
     return f"{base_cmd} --sync" if sync else base_cmd
 
 

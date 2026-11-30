@@ -1,6 +1,7 @@
 # How to Trace Antigravity (`agy`) CLI Agents with MLflow
 
-*Draft — November 30, 2026 · ~7 min read*
+*November 30, 2026 · ~7 min read*
+***Authors:** Austin Choi, Delivery Solutions Architect; Bo Cheng, Sr. Solutions Architect*
 
 Over the past couple of weeks, developer timelines on X have been buzzing about **Gemini 4 Neon**—and for good reason. Since its launch with a 1M-token context window and top marks on the Artificial Analysis Coding Agent Index, engineers have been sharing how fast and capable it feels for real-world coding workflows inside Google's **Antigravity (`agy`) CLI**. Yet as soon as you let an `agy` agent loose on a real repo—running dozens of turns of model calls, shell commands, file edits, and background tasks—a familiar observability gap shows up: when a run goes wrong or burns more tokens than expected, the final reply rarely tells you why. Which tool call returned a non-zero exit code? How many tokens came from prompt caching versus fresh input? Did switching from `medium` to `high` effort actually improve the outcome?
 

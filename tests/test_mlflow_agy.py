@@ -24,14 +24,16 @@ from mlflow_agy.hook import run_stop_hook
 from mlflow_agy.parser import (
     decode_tool_args,
     extract_exit_code,
+    extract_model_and_effort,
     extract_tool_timestamps,
     extract_user_prompt,
     load_transcript_steps,
+    parse_effort_from_model_string,
     parse_iso_to_ns,
     parse_turns,
 )
 from mlflow_agy.state import ConversationStateStore
-from mlflow_agy.tracer import export_transcript
+from mlflow_agy.tracer import detect_harness, export_transcript
 
 
 def _write_jsonl(path: Path, records: list[dict]) -> Path:
@@ -49,7 +51,13 @@ def _sample_multi_turn_steps() -> list[dict]:
             "type": "USER_INPUT",
             "status": "DONE",
             "created_at": "2026-11-30T16:27:04Z",
-            "content": "<USER_REQUEST>\ncheck git status\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nnow\n</ADDITIONAL_METADATA>",
+            "content": (
+                "<USER_REQUEST>\ncheck git status\n</USER_REQUEST>\n"
+                "<ADDITIONAL_METADATA>\nnow\n</ADDITIONAL_METADATA>\n"
+                "<USER_SETTINGS_CHANGE>\n"
+                "The user changed setting `Model Selection` from None to Gemini 4 Neon (High).\n"
+                "</USER_SETTINGS_CHANGE>"
+            ),
         },
         {
             "step_index": 1,
@@ -297,6 +305,9 @@ def test_export_transcript_logs_mlflow_traces_and_respects_checkpoints(
     mlflow.set_tracking_uri(tracking_uri)
     t1 = mlflow.get_trace(trace_ids[0])
     assert t1.info.trace_metadata[TraceMetadataKey.TRACE_SESSION] == conv_id
+    assert t1.info.tags["model"] == "gemini-4-neon"
+    assert t1.info.tags["effort"] == "high"
+    assert t1.info.tags["harness"] == "antigravity-cli"
     spans1 = t1.data.spans
     root1 = next(s for s in spans1 if s.parent_id is None)
     assert root1.name == "agy_conversation"
@@ -304,6 +315,8 @@ def test_export_transcript_logs_mlflow_traces_and_respects_checkpoints(
     assert root1.inputs == "check git status"
     assert root1.outputs == "You are on branch main with a clean working tree."
     assert root1.attributes["service.name"] == "agy"
+    assert root1.attributes["agy.effort"] == "high"
+    assert root1.attributes["agy.harness"] == "antigravity-cli"
 
     llm_spans = [s for s in spans1 if s.span_type == SpanType.LLM]
     tool_spans = [s for s in spans1 if s.span_type == SpanType.TOOL]
@@ -313,10 +326,30 @@ def test_export_transcript_logs_mlflow_traces_and_respects_checkpoints(
     assert llm_spans[0].attributes[SpanAttributeKey.CHAT_USAGE]["input_tokens"] == 1500
     assert tool_spans[0].name == "tool_run_command"
 
-    # Verify Turn 2 failed tool span has ERROR status
+    # Verify Turn 2 inherits effort="high" from Turn 1 and marks failed tool span as ERROR
     t2 = mlflow.get_trace(trace_ids[1])
+    assert t2.info.tags["model"] == "gemini-4-neon"
+    assert t2.info.tags["effort"] == "high"
+    assert t2.info.tags["harness"] == "antigravity-cli"
     tool2 = next(s for s in t2.data.spans if s.span_type == SpanType.TOOL)
     assert tool2.status.status_code == SpanStatusCode.ERROR
+
+
+def test_extract_model_effort_and_harness_detection() -> None:
+    raw = (
+        "<USER_REQUEST>hi</USER_REQUEST>\n"
+        "<USER_SETTINGS_CHANGE>\n"
+        "The user changed setting `Model Selection` from Gemini 4 Argon (Medium) "
+        "to Gemini 4 Neon (High). No need to comment.\n"
+        "</USER_SETTINGS_CHANGE>"
+    )
+    display, effort = extract_model_and_effort(raw)
+    assert display == "Gemini 4 Neon (High)"
+    assert effort == "high"
+    assert parse_effort_from_model_string("Gemini 4 Argon (Medium)") == "medium"
+    assert detect_harness(Path("/Users/x/.gemini/antigravity-cli/brain/123/transcript.jsonl")) == "antigravity-cli"
+    assert detect_harness(Path("/Users/x/.gemini/antigravity-ide/brain/123/transcript.jsonl")) == "antigravity-ide"
+    assert detect_harness(Path("/Users/x/.gemini/antigravity/brain/123/transcript.jsonl")) == "antigravity"
 
 
 def test_stop_hook_sync_end_to_end(tmp_path: Path, monkeypatch) -> None:

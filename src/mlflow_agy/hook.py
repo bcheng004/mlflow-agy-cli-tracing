@@ -89,6 +89,7 @@ def process_hook_payload(
 
     store = ConversationStateStore(state_dir=state_dir)
     termination_reason = payload.get("terminationReason")
+    hook_model_name = payload.get("modelName")
     stop_time_ns = payload.get("_stopTimeNs")
     return export_transcript(
         transcript_path=transcript_path,
@@ -97,6 +98,7 @@ def process_hook_payload(
         state_store=store,
         cwd=cwd_str,
         termination_reason=str(termination_reason) if termination_reason else None,
+        hook_model_name=str(hook_model_name) if hook_model_name else None,
         stop_time_ns=int(stop_time_ns) if isinstance(stop_time_ns, int) else None,
     )
 

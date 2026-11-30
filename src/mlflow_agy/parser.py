@@ -13,6 +13,22 @@ USER_REQUEST_RE = re.compile(
     r"<USER_REQUEST>\s*(.*?)\s*</USER_REQUEST>",
     re.DOTALL,
 )
+USER_SETTINGS_CHANGE_RE = re.compile(
+    r"<USER_SETTINGS_CHANGE>(.*?)</USER_SETTINGS_CHANGE>",
+    re.DOTALL,
+)
+MODEL_SELECTION_RE = re.compile(
+    r"changed setting `Model Selection` from .+? to ([^.\r\n]+)",
+    re.IGNORECASE,
+)
+EFFORT_SETTING_RE = re.compile(
+    r"changed setting `(?:Reasoning )?Effort` from .+? to ([^.\r\n]+)",
+    re.IGNORECASE,
+)
+PAREN_EFFORT_RE = re.compile(
+    r"\(\s*(minimal|low|medium|high|xhigh|max|none)\s*\)",
+    re.IGNORECASE,
+)
 TOOL_TS_RE = re.compile(
     r"^(?:Created At:\s*(?P<created>[^\r\n]+)\r?\n"
     r"(?:Completed At:\s*(?P<completed>[^\r\n]+)\r?\n)?)+",
@@ -125,6 +141,8 @@ class ConversationTurn:
     errors: list[ErrorEvent] = field(default_factory=list)
     final_response: str | None = None
     is_continuation: bool = False
+    model_display_name: str | None = None
+    effort_level: str | None = None
 
     @property
     def total_usage(self) -> TokenUsage:
@@ -165,6 +183,32 @@ def extract_user_prompt(raw_content: str) -> str:
     if match:
         return match.group(1).strip()
     return raw_content.strip()
+
+
+def parse_effort_from_model_string(model_str: str | None) -> str | None:
+    """Extract normalized effort level from a display string like 'Gemini 4 Neon (High)'."""
+    if not model_str:
+        return None
+    match = PAREN_EFFORT_RE.search(model_str)
+    if match:
+        return match.group(1).strip().lower()
+    return None
+
+
+def extract_model_and_effort(raw_content: str) -> tuple[str | None, str | None]:
+    """Extract model display name and effort level from <USER_SETTINGS_CHANGE> blocks."""
+    if not raw_content:
+        return None, None
+    model_display: str | None = None
+    effort: str | None = None
+    for block in USER_SETTINGS_CHANGE_RE.findall(raw_content):
+        if m := MODEL_SELECTION_RE.search(block):
+            model_display = m.group(1).strip()
+            if parsed_effort := parse_effort_from_model_string(model_display):
+                effort = parsed_effort
+        if e := EFFORT_SETTING_RE.search(block):
+            effort = e.group(1).strip().lower()
+    return model_display, effort
 
 
 def extract_tool_timestamps(content: str) -> tuple[int | None, int | None, str]:
@@ -244,6 +288,8 @@ def _build_turn_from_steps(
     turn_steps: list[dict[str, Any]],
     is_continuation: bool = False,
     stop_time_ns: int | None = None,
+    model_display_name: str | None = None,
+    effort_level: str | None = None,
 ) -> ConversationTurn:
     """Convert a slice of transcript steps belonging to a single turn into a ConversationTurn."""
     start_step_idx = turn_steps[0].get("step_index", 0)
@@ -256,6 +302,8 @@ def _build_turn_from_steps(
         end_step_index=end_step_idx,
         start_time_ns=parse_iso_to_ns(turn_steps[0].get("created_at")),
         is_continuation=is_continuation,
+        model_display_name=model_display_name,
+        effort_level=effort_level,
     )
 
     message_history: list[dict[str, Any]] = []
@@ -475,19 +523,37 @@ def parse_turns(
     if not steps:
         return []
 
-    raw_turns: list[tuple[int, str, list[dict[str, Any]]]] = []
+    raw_turns: list[tuple[int, str, list[dict[str, Any]], str | None, str | None]] = []
     current_prompt: str | None = None
     current_steps: list[dict[str, Any]] = []
     turn_counter = 0
+    active_model_display: str | None = None
+    active_effort: str | None = None
+    turn_model_display: str | None = None
+    turn_effort: str | None = None
 
     for step in steps:
         if step.get("type") == "USER_INPUT":
             if current_steps:
                 turn_counter += 1
                 raw_turns.append(
-                    (turn_counter, current_prompt or "(subagent / system turn)", current_steps)
+                    (
+                        turn_counter,
+                        current_prompt or "(subagent / system turn)",
+                        current_steps,
+                        turn_model_display,
+                        turn_effort,
+                    )
                 )
-            current_prompt = extract_user_prompt(step.get("content") or "")
+            raw_content = step.get("content") or ""
+            new_model_display, new_effort = extract_model_and_effort(raw_content)
+            if new_model_display:
+                active_model_display = new_model_display
+            if new_effort:
+                active_effort = new_effort
+            turn_model_display = active_model_display
+            turn_effort = active_effort
+            current_prompt = extract_user_prompt(raw_content)
             current_steps = [step]
         else:
             current_steps.append(step)
@@ -508,10 +574,12 @@ def parse_turns(
             fallback_prompt = (
                 _truncate(first_text, limit=500) if first_text else "(subagent session)"
             )
-        raw_turns.append((turn_counter, fallback_prompt, current_steps))
+        raw_turns.append(
+            (turn_counter, fallback_prompt, current_steps, turn_model_display, turn_effort)
+        )
 
     parsed_turns: list[ConversationTurn] = []
-    for idx, (turn_index, user_prompt, turn_steps) in enumerate(raw_turns):
+    for idx, (turn_index, user_prompt, turn_steps, m_display, m_effort) in enumerate(raw_turns):
         last_idx = turn_steps[-1].get("step_index", 0)
         if last_idx <= after_step_index:
             continue
@@ -540,6 +608,8 @@ def parse_turns(
                 turn_steps=effective_steps,
                 is_continuation=is_continuation,
                 stop_time_ns=stop_time_ns if is_last_turn else None,
+                model_display_name=m_display,
+                effort_level=m_effort,
             )
         )
 

@@ -10,6 +10,7 @@ After setup, MLflow automatically captures structured traces of your `agy` conve
 - Tool usage (shell commands, file reads/edits, subagents, MCP calls, and exit-code error states)
 - Token usage per LLM call (input, cache-read, output, and total tokens)
 - Model reasoning/thinking traces (`reasoning_content`)
+- First-class trace tags for `model`, `effort` (reasoning effort level), and `harness` (`antigravity-cli` / `antigravity-ide` / `antigravity`)
 - Session and user metadata (`mlflow.trace.session`, `mlflow.trace.user`)
 - Git repository provenance (`mlflow.source.git.*`)
 
@@ -28,13 +29,13 @@ Traces are created automatically after each conversation turn — no need to wai
 Install `mlflow-agy` globally onto your `PATH` with `uv`:
 
 ```bash
-uv tool install --python 3.13 git+ssh://git@github.com/bcheng004/mlflow-agy-cli-tracing.git
+uv tool install --python 3.13 git+https://github.com/bcheng004/mlflow-agy-cli-tracing.git
 ```
 
 Or install from a local clone:
 
 ```bash
-git clone git@github.com:bcheng004/mlflow-agy-cli-tracing.git
+git clone https://github.com/bcheng004/mlflow-agy-cli-tracing.git
 cd mlflow-agy-cli-tracing
 uv tool install --editable --python 3.13 .
 ```

@@ -20,6 +20,7 @@ from mlflow_agy.parser import (
     LlmStep,
     ToolExecution,
     load_transcript_steps,
+    parse_effort_from_model_string,
     parse_turns,
 )
 from mlflow_agy.state import ConversationStateStore
@@ -55,6 +56,38 @@ def infer_model_provider(model: str | None) -> str:
     if "llama" in lower:
         return "meta"
     return "unknown"
+
+
+def detect_harness(transcript_path: Path | None) -> str:
+    """Infer the Antigravity harness name from the transcript path."""
+    if transcript_path is not None:
+        parts = set(transcript_path.parts)
+        if "antigravity-cli" in parts:
+            return "antigravity-cli"
+        if "antigravity-ide" in parts:
+            return "antigravity-ide"
+        if "antigravity" in parts:
+            return "antigravity"
+    return "antigravity-cli"
+
+
+def _read_effort_from_agy_settings(harness: str) -> str | None:
+    """Fallback lookup for effort level in ~/.gemini/<harness>/settings.json."""
+    settings_path = Path.home() / ".gemini" / harness / "settings.json"
+    if not settings_path.exists():
+        return None
+    try:
+        with open(settings_path, encoding="utf-8") as fh:
+            data = json.load(fh)
+        if not isinstance(data, dict):
+            return None
+        if isinstance(data.get("effort"), str) and data["effort"].strip():
+            return data["effort"].strip().lower()
+        if isinstance(data.get("model"), str):
+            return parse_effort_from_model_string(data["model"])
+    except (OSError, json.JSONDecodeError):
+        return None
+    return None
 
 
 def get_git_metadata(cwd: str | None) -> dict[str, str]:
@@ -247,6 +280,8 @@ def log_turn_trace(
     conversation_id: str,
     cwd: str | None = None,
     termination_reason: str | None = None,
+    harness: str = "antigravity-cli",
+    hook_model_name: str | None = None,
     extra_metadata: dict[str, str] | None = None,
 ) -> str:
     """Emit one MLflow Trace for a single ``ConversationTurn`` and return its trace_id.
@@ -256,14 +291,23 @@ def log_turn_trace(
       so MLflow Session View renders clean User/Assistant turns.
     - OpenTelemetry ``service.name = "agy"`` attribute on the root span.
     - Child ``llm_call`` (LLM) and ``tool_<name>`` (TOOL) spans with OpenAI chat format.
+    - Trace tags for ``model``, ``effort``, and ``harness`` for easy filtering in MLflow UI.
     - ``mlflow.trace.session``, ``mlflow.trace.user``, and ``mlflow.source.git.*`` metadata.
     """
-    primary_model = turn.primary_model or "unknown"
+    primary_model = turn.primary_model or hook_model_name or "unknown"
+    effort_level = (
+        turn.effort_level
+        or parse_effort_from_model_string(hook_model_name)
+        or _read_effort_from_agy_settings(harness)
+        or "unknown"
+    )
     total_tools = sum(len(llm.tool_executions) for llm in turn.llm_steps)
 
     root_attributes: dict[str, Any] = {
         "model": primary_model,
         "service.name": "agy",
+        "agy.harness": harness,
+        "agy.effort": effort_level,
         "agy.conversation_id": conversation_id,
         "agy.turn_index": turn.turn_index,
         "agy.start_step_index": turn.start_step_index,
@@ -272,6 +316,8 @@ def log_turn_trace(
         "agy.tool_calls": total_tools,
         "agy.is_continuation": turn.is_continuation,
     }
+    if turn.model_display_name:
+        root_attributes["agy.model_display_name"] = turn.model_display_name
     if termination_reason:
         root_attributes["agy.termination_reason"] = termination_reason
 
@@ -310,14 +356,26 @@ def log_turn_trace(
             if turn.final_response:
                 in_memory_trace.info.response_preview = turn.final_response[:MAX_PREVIEW_LENGTH]
 
+            in_memory_trace.info.tags.update(
+                {
+                    "model": primary_model,
+                    "effort": effort_level,
+                    "harness": harness,
+                }
+            )
+
             metadata: dict[str, str] = {
                 TraceMetadataKey.TRACE_SESSION: conversation_id,
                 TraceMetadataKey.TRACE_USER: _get_current_user(),
-                "agy.source": "antigravity-cli",
+                "agy.source": harness,
+                "agy.harness": harness,
                 "agy.turn_index": str(turn.turn_index),
                 "agy.model": primary_model,
+                "agy.effort": effort_level,
                 **git_meta,
             }
+            if turn.model_display_name:
+                metadata["agy.model_display_name"] = turn.model_display_name
             if cwd:
                 metadata["mlflow.trace.working_directory"] = cwd
             if termination_reason:
@@ -358,6 +416,7 @@ def export_transcript(
     state_store: ConversationStateStore | None = None,
     cwd: str | None = None,
     termination_reason: str | None = None,
+    hook_model_name: str | None = None,
     stop_time_ns: int | None = None,
     force: bool = False,
     dry_run: bool = False,
@@ -367,6 +426,7 @@ def export_transcript(
     Returns the list of created MLflow trace IDs (or dry-run descriptions).
     """
     store = state_store or ConversationStateStore()
+    harness = detect_harness(transcript_path)
 
     with store.lock(conversation_id):
         steps = load_transcript_steps(transcript_path)
@@ -403,6 +463,8 @@ def export_transcript(
                 conversation_id=conversation_id,
                 cwd=cwd,
                 termination_reason=turn_term_reason,
+                harness=harness,
+                hook_model_name=hook_model_name,
             )
             created_trace_ids.append(trace_id)
             last_traced_step = max(last_traced_step, turn.end_step_index)

@@ -6,6 +6,14 @@ Agents running in the **Antigravity (`agy`) CLI** can execute dozens of turns on
 
 To answer those questions without touching a single line of agent code, we built **[mlflow-agy-cli-tracing](https://github.com/bcheng004/mlflow-agy-cli-tracing)**—an open-source CLI and lifecycle hook integration that automatically exports structured Antigravity CLI conversation traces to **Databricks MLflow** (or any MLflow 3.x tracking server), following the same architecture and trace schema as MLflow's official [Codex CLI integration (`@mlflow/codex`)](https://mlflow.org/docs/latest/genai/tracing/integrations/listing/codex/).
 
+**What you see in Antigravity CLI:**
+
+![Antigravity CLI 1.5.20 running Gemini 4 Neon (High) on a multi-step prompt](https://raw.githubusercontent.com/bcheng004/mlflow-agy-cli-tracing/main/docs/images/agy-cli-terminal.png)
+
+**And what lands automatically in Databricks MLflow the moment that turn completes:**
+
+![The exact matching Antigravity CLI turn captured in Databricks MLflow with per-call llm_call token counts, tool latencies, and structured inputs and outputs](https://raw.githubusercontent.com/bcheng004/mlflow-agy-cli-tracing/main/docs/images/agy-mlflow-trace-hero.png)
+
 This tutorial walks through how `mlflow-agy` works, how to set it up in under two minutes, and why tagging every trace with **model**, **effort level**, and **harness** sets you up for the multi-harness future ahead.
 
 ---

@@ -1,6 +1,7 @@
 # How to Trace Antigravity (`agy`) CLI Agents with MLflow
 
 *November 30, 2026 · ~7 min read*
+
 ***Authors:** Austin Choi, Delivery Solutions Architect; Bo Cheng, Sr. Solutions Architect*
 
 Over the past couple of weeks, developer timelines on X have been buzzing about **Gemini 4 Neon (`gemini-4-neon`)**—with many engineers reporting that it has outperformed **Claude Opus 5.5 (`claude-opus-5-5`)** in their day-to-day coding workflows. Backed by a 1M-token context window, aggressive token pricing, and top marks on the Artificial Analysis Coding Agent Index, developers are rapidly adopting it inside Google's **Antigravity (`agy`) CLI** to tackle large, multi-file repositories. Yet as soon as you let an `agy` agent loose on a real repo—running dozens of turns of model calls, shell commands, file edits, and background tasks—a familiar observability gap shows up: when a run goes wrong or burns more tokens than expected, the final reply rarely tells you why. Which tool call returned a non-zero exit code? How many tokens came from prompt caching versus fresh input? Did switching from `medium` to `high` effort—or choosing `gemini-4-neon` over `claude-opus-5-5`—actually improve the outcome?
@@ -140,6 +141,10 @@ One of the biggest blind spots in coding-agent debugging is **recoverable tool f
 `mlflow-agy` inspects every `GENERIC` tool result in the transcript for both explicit `error` fields (`status: "ERROR"`) and non-zero `run_command` exit codes, setting `SpanStatusCode.ERROR` directly on the failing `tool_<name>` span with the error description and output attached:
 
 ![Databricks MLflow trace highlighting a failed tool_call_mcp_tool span in red while the parent agy_conversation turn recovers cleanly](https://raw.githubusercontent.com/bcheng004/mlflow-agy-cli-tracing/main/docs/images/agy-tool-error.png)
+
+Clicking directly into the failed `tool_call_mcp_tool` span reveals the exact decoded tool arguments (`ServerName`, `ToolName`, `Arguments`) alongside the structured `result` and `error` payload:
+
+![Drill-down view of the failed tool_call_mcp_tool span showing decoded MCP arguments and the structured error output in Databricks MLflow](https://raw.githubusercontent.com/bcheng004/mlflow-agy-cli-tracing/main/docs/images/agy-tool-error-details.png)
 
 In the trace above—captured live while drafting this very post—the agent attempted to call a disabled write tool (`google_file_create`) on a read-only Google Drive MCP server. Even though the overall `agy_conversation` turn succeeded and reported alternative next steps, `tool_call_mcp_tool` is flagged in red (`SpanStatusCode.ERROR`) in the span tree so failed tool calls, permission blocks, and flaky commands stand out immediately during trace review or automated evaluation.
 

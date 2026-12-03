@@ -1,7 +1,5 @@
 # How to Trace Antigravity (`agy`) CLI Agents with MLflow
 
-*November 30, 2026 · ~7 min read*
-
 ***Authors:** Austin Choi, Delivery Solutions Architect; Bo Cheng, Sr. Solutions Architect*
 
 Over the past couple of weeks, developer timelines on X have been buzzing about **Gemini 4 Neon (`gemini-4-neon`)** - with many engineers reporting that it has outperformed **Claude Opus 5.5 (`claude-opus-5-5`)** in their day-to-day coding workflows. Backed by a 1M-token context window, aggressive token pricing, and top marks on the Artificial Analysis Coding Agent Index, developers are rapidly adopting it inside Google's **Antigravity (`agy`) CLI** to tackle large, multi-file repositories. Yet as soon as you let an `agy` agent loose on a real repo - running dozens of turns of model calls, shell commands, file edits, and background tasks - a familiar observability gap shows up: when a run goes wrong or burns more tokens than expected, the final reply rarely tells you why. Which tool call returned a non-zero exit code? How many tokens came from prompt caching versus fresh input? Did switching from `medium` to `high` effort or choosing `gemini-4-neon` over `claude-opus-5-5` actually improve the outcome?
@@ -176,7 +174,7 @@ mlflow-agy backfill --all --limit 5
 
 ## Looking ahead: Why tagging `model`, `effort`, and `harness` matters
 
-Right now, coding agents are still mostly siloed by vendor harness - Claude Code for Claude, Codex CLI for OpenAI, Antigravity CLI for Gemini. But that boundary is starting to blur. Google's Logan Kilpatrick recently hinted that **Gemini interoperability across third-party coding harnesses is coming soon**, replying *"December 2nd we take the first step"* when developers asked about bringing Gemini subscriptions into external harnesses ([post on X](https://x.com/OfficialLoganK/status/2123657759896007035)).
+Right now, coding agents are still mostly siloed by vendor harness - Claude Code for Claude, Codex CLI for OpenAI, Antigravity CLI for Gemini. But that boundary is starting to blur. Google has signaled that **Gemini interoperability across third-party coding harnesses is on the way** - and while Google DeepMind's Patrick Loeber recently noted that the initial rollout timeline was pushed back slightly ([update on X](https://x.com/patloeber/status/2128148056843469251)), the direction is clear.
 
 As soon as you can run the *same* Gemini model and effort level across multiple harnesses—comparing Antigravity CLI against Claude Code, Codex, or open-source harnesses like Pi—**the harness itself becomes an experimental variable**. A model's real-world cost, latency, cache hit rate, and task success rate depend just as much on the harness's system prompt, tool definitions, compaction strategy, and retry loop as on the underlying weights.
 
